@@ -53,8 +53,17 @@ public:
 #ifndef NATIVE_TEST
         ResistanceRunDiagnostics resistanceRun{};
         if (_resistance.takeCompletedRunDiagnostics(resistanceRun)) {
-            const char direction =
-                resistanceRun.direction == ResistanceDirection::Forward ? 'F' : 'B';
+            char direction = 'B';
+            switch (resistanceRun.direction) {
+            case ResistanceDirection::Forward:
+                direction = 'F';
+                break;
+            case ResistanceDirection::Backward:
+            case ResistanceDirection::Stopped:
+            case ResistanceDirection::Invalid:
+                direction = 'B';
+                break;
+            }
             Serial.print("RESISTANCE RUN: dir=");
             Serial.print(direction);
             Serial.print(" start=");
@@ -95,14 +104,21 @@ public:
         const unsigned long periodSinceLastTransaction = ms - lastDataSentTimestamp;
 
         if (periodSinceLastTransaction >= TIME_PERIOD_FOR_SENDING_DATA) {
-            if (cadence.phase != CadencePhase::SleepReady) {
+            switch (cadence.phase) {
+            case CadencePhase::Starting:
+            case CadencePhase::Moving:
+            case CadencePhase::Coasting:
+            case CadencePhase::Stopped:
                 _bleService.updateData({currentPower,
                                         cadence.totalCrankRevolutions,
                                         cadence.lastCrankEventTime1024});
                 lastDataSentTimestamp = ms;
-            } else {
+                break;
+            case CadencePhase::SleepReady: {
                 const bool cadenceState = _sys.digitalRead(_config.wakeupPin) != 0;
                 _sys.enterDeepSleep(_config.wakeupPin, static_cast<int>(!cadenceState));
+                break;
+            }
             }
         }
     }

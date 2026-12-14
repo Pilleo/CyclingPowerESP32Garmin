@@ -30,8 +30,14 @@ private:
     IBleStackAdapter::CharHandle _cscControlPointCharacteristic = nullptr;
     IBleStackAdapter::CharHandle _batteryLevelCharacteristic = nullptr;
 
-    std::atomic<bool> _deviceConnected{false};
-    std::atomic<bool> _batteryNotifiedForConnection{false};
+    enum class BleConnectionState : uint8_t {
+        Advertising,
+        ConnectedPendingBattery,
+        ConnectedStreaming
+    };
+
+    std::atomic<BleConnectionState> _connectionState{
+        BleConnectionState::Advertising};
     std::atomic<uint32_t> _lastBaseWheelRevolutions{0};
     CpsControlPoint _wheelControlPoint;
 

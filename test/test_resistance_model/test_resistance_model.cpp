@@ -92,6 +92,18 @@ void test_limit_reset_and_overflow_match_existing_semantics() {
   TEST_ASSERT_EQUAL_UINT8(1, state.level);
 }
 
+void test_edge_timing_classification_covers_all_regions() {
+  using resistance_model_detail::classifyEdgeTiming;
+  using resistance_model_detail::EdgeTiming;
+  TEST_ASSERT_EQUAL(EdgeTiming::Bounce, classifyEdgeTiming(0));
+  TEST_ASSERT_EQUAL(EdgeTiming::Bounce, classifyEdgeTiming(8));
+  TEST_ASSERT_EQUAL(EdgeTiming::ActiveMovement, classifyEdgeTiming(9));
+  TEST_ASSERT_EQUAL(EdgeTiming::ActiveMovement, classifyEdgeTiming(49));
+  TEST_ASSERT_EQUAL(EdgeTiming::DeadZone, classifyEdgeTiming(50));
+  TEST_ASSERT_EQUAL(EdgeTiming::DeadZone, classifyEdgeTiming(1700));
+  TEST_ASSERT_EQUAL(EdgeTiming::LongPause, classifyEdgeTiming(1701));
+}
+
 void test_limit() {}
 void tearDown() {}
 
@@ -102,5 +114,6 @@ int main() {
   RUN_TEST(test_level_boundaries_and_gaps_preserve_existing_mapping);
   RUN_TEST(test_timing_boundaries_and_rollover_are_unsigned);
   RUN_TEST(test_limit_reset_and_overflow_match_existing_semantics);
+  RUN_TEST(test_edge_timing_classification_covers_all_regions);
   return UNITY_END();
 }

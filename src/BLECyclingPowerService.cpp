@@ -8,6 +8,7 @@
 #include "ble_constants.h"
 #include "config.h"
 #include <array>
+#include <optional>
 
 // Service and Characteristic UUIDs
 static constexpr const char *BATTERY_SERVICE_UUID_STR = "180F";
@@ -138,9 +139,27 @@ void BLECyclingPowerService::setupAdvertising() const
 
 void BLECyclingPowerService::updateData(const CyclingTelemetry& telemetry)
 {
-  if (!_deviceConnected.load(std::memory_order_relaxed))
+  BleConnectionState state =
+      _connectionState.load(std::memory_order_relaxed);
+  bool shouldNotifyBattery = false;
+  switch (state)
   {
+  case BleConnectionState::Advertising:
     return;
+  case BleConnectionState::ConnectedPendingBattery:
+    if (_connectionState.compare_exchange_strong(
+            state, BleConnectionState::ConnectedStreaming,
+            std::memory_order_relaxed))
+    {
+      shouldNotifyBattery = true;
+    }
+    else if (state == BleConnectionState::Advertising)
+    {
+      return;
+    }
+    break;
+  case BleConnectionState::ConnectedStreaming:
+    break;
   }
 
   std::array<uint8_t, BlePacketGenerator::MAX_PACKET_SIZE> payload;
@@ -171,7 +190,7 @@ void BLECyclingPowerService::updateData(const CyclingTelemetry& telemetry)
                                    cscPayload.data(), cscPacketSize);
   _bleStack.notify(_cscMeasurementCharacteristic);
 
-  if (!_batteryNotifiedForConnection.exchange(true, std::memory_order_relaxed))
+  if (shouldNotifyBattery)
   {
     _bleStack.setCharacteristicValue(_batteryLevelCharacteristic,
                                      DUMMY_BATTERY_LEVEL);
@@ -181,19 +200,27 @@ void BLECyclingPowerService::updateData(const CyclingTelemetry& telemetry)
 
 auto BLECyclingPowerService::isConnected() -> bool
 {
-  return _deviceConnected.load(std::memory_order_relaxed);
+  switch (_connectionState.load(std::memory_order_relaxed))
+  {
+  case BleConnectionState::Advertising:
+    return false;
+  case BleConnectionState::ConnectedPendingBattery:
+  case BleConnectionState::ConnectedStreaming:
+    return true;
+  }
+  return false;
 }
 
 void BLECyclingPowerService::onConnect()
 {
-  _batteryNotifiedForConnection.store(false, std::memory_order_relaxed);
-  _deviceConnected.store(true, std::memory_order_relaxed);
+  _connectionState.store(BleConnectionState::ConnectedPendingBattery,
+                         std::memory_order_relaxed);
 }
 
 void BLECyclingPowerService::onDisconnect()
 {
-  _deviceConnected.store(false, std::memory_order_relaxed);
-  _batteryNotifiedForConnection.store(false, std::memory_order_relaxed);
+  _connectionState.store(BleConnectionState::Advertising,
+                         std::memory_order_relaxed);
   // Restart advertising to be discoverable again after disconnect.
   _bleStack.startAdvertising();
 }
@@ -206,18 +233,30 @@ void BLECyclingPowerService::onWrite(void *handle, const uint8_t *data,
     return;
   }
 
-  uint8_t responseCode = 0;
+  enum class ControlPointChannel : uint8_t { CyclingPower, SpeedAndCadence };
+  std::optional<ControlPointChannel> channel;
   if (handle == _cpsControlPointCharacteristic)
   {
-    responseCode = CPS_RESPONSE_CODE;
+    channel = ControlPointChannel::CyclingPower;
   }
   else if (handle == _cscControlPointCharacteristic)
   {
-    responseCode = SC_RESPONSE_CODE;
+    channel = ControlPointChannel::SpeedAndCadence;
   }
-  else
+  if (!channel.has_value())
   {
     return;
+  }
+
+  uint8_t responseCode = CPS_RESPONSE_CODE;
+  switch (*channel)
+  {
+  case ControlPointChannel::CyclingPower:
+    responseCode = CPS_RESPONSE_CODE;
+    break;
+  case ControlPointChannel::SpeedAndCadence:
+    responseCode = SC_RESPONSE_CODE;
+    break;
   }
 
   const CpsControlPointResponse response = _wheelControlPoint.write(

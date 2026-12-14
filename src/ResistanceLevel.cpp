@@ -21,93 +21,98 @@ ResistanceLevel::ResistanceLevel(const ResistanceLevelPins &pins,
 void ResistanceLevel::begin() {
   oldPositionState = (sys.digitalRead(positionPin) != 0);
   _lastPollTimeMs = sys.millis();
-  _hasPollTime = true;
 }
 
 auto ResistanceLevel::takeCompletedRunDiagnostics(
     ResistanceRunDiagnostics &diagnostics) -> bool {
-  if (!_completedRunAvailable) {
+  if (!_completedRun.has_value()) {
     return false;
   }
-  diagnostics = _completedRun;
-  _completedRunAvailable = false;
+  diagnostics = *_completedRun;
+  _completedRun.reset();
   return true;
-}
-
-void ResistanceLevel::beginDiagnosticRun(
-    const ResistanceDirection direction) {
-  _activeRun = {};
-  _activeRun.direction = direction;
-  _activeRun.startCounter = positionChangeCounter;
-  _runActive = true;
-  _stopping = false;
-  _pendingStoppedSamples = 0;
-  _hasObservedEdgeTime = false;
-}
-
-void ResistanceLevel::completeDiagnosticRun() {
-  _activeRun.endCounter = positionChangeCounter;
-  _completedRun = _activeRun;
-  _completedRunAvailable = true;
-  _runActive = false;
-  _stopping = false;
-  _pendingStoppedSamples = 0;
-  _hasObservedEdgeTime = false;
 }
 
 void ResistanceLevel::updateRunDiagnostics(
     const ResistanceDirection direction, const uint32_t nowMs,
     const uint32_t pollGapMs) {
-  const bool moving = direction == ResistanceDirection::Forward ||
-                      direction == ResistanceDirection::Backward;
-  if (!_runActive && moving) {
-    beginDiagnosticRun(direction);
-  }
-  if (!_runActive) {
-    return;
-  }
-
-  if (direction == ResistanceDirection::Invalid) {
-    ++_activeRun.invalidDirectionSamples;
-    return;
-  }
-  if (direction == ResistanceDirection::Stopped) {
-    if (!_stopping) {
-      _stopping = true;
-      _stopStartedTimeMs = nowMs;
-      _pendingStoppedSamples = 1;
-    } else if (nowMs - _stopStartedTimeMs >= RUN_STOP_CONFIRMATION_MS) {
-      completeDiagnosticRun();
-    } else {
-      ++_pendingStoppedSamples;
-    }
-    return;
-  }
-
-  if (_stopping) {
-    _activeRun.stoppedSamplesDuringRun += _pendingStoppedSamples;
-    _stopping = false;
-    _pendingStoppedSamples = 0;
-  }
-  if (pollGapMs > _activeRun.maxPollGapMs) {
-    _activeRun.maxPollGapMs = pollGapMs;
-  }
+  _diagnosticState = match(
+      std::move(_diagnosticState),
+      [&](DiagnosticIdle) -> DiagnosticRunState {
+        switch (direction) {
+        case ResistanceDirection::Forward:
+        case ResistanceDirection::Backward: {
+          DiagnosticActiveData active{};
+          active.run.direction = direction;
+          active.run.startCounter = positionChangeCounter;
+          active.run.maxPollGapMs = pollGapMs;
+          return DiagnosticMoving{std::move(active)};
+        }
+        case ResistanceDirection::Stopped:
+        case ResistanceDirection::Invalid:
+          return DiagnosticIdle{};
+        }
+        return DiagnosticIdle{};
+      },
+      [&](DiagnosticMoving moving) -> DiagnosticRunState {
+        switch (direction) {
+        case ResistanceDirection::Invalid:
+          ++moving.active.run.invalidDirectionSamples;
+          return moving;
+        case ResistanceDirection::Stopped:
+          return DiagnosticStopping{std::move(moving.active), nowMs, 1U};
+        case ResistanceDirection::Forward:
+        case ResistanceDirection::Backward:
+          if (pollGapMs > moving.active.run.maxPollGapMs) {
+            moving.active.run.maxPollGapMs = pollGapMs;
+          }
+          return moving;
+        }
+        return moving;
+      },
+      [&](DiagnosticStopping stopping) -> DiagnosticRunState {
+        switch (direction) {
+        case ResistanceDirection::Invalid:
+          ++stopping.active.run.invalidDirectionSamples;
+          return stopping;
+        case ResistanceDirection::Stopped:
+          if (nowMs - stopping.stopStartedTimeMs >= RUN_STOP_CONFIRMATION_MS) {
+            stopping.active.run.endCounter = positionChangeCounter;
+            _completedRun = stopping.active.run;
+            return DiagnosticIdle{};
+          }
+          ++stopping.pendingStoppedSamples;
+          return stopping;
+        case ResistanceDirection::Forward:
+        case ResistanceDirection::Backward:
+          stopping.active.run.stoppedSamplesDuringRun +=
+              stopping.pendingStoppedSamples;
+          if (pollGapMs > stopping.active.run.maxPollGapMs) {
+            stopping.active.run.maxPollGapMs = pollGapMs;
+          }
+          return DiagnosticMoving{std::move(stopping.active)};
+        }
+        return stopping;
+      });
 }
 
 void ResistanceLevel::recordObservedEdge(const uint32_t nowMs) {
-  if (!_runActive) {
-    return;
-  }
-  ++_activeRun.observedEdges;
-  if (_hasObservedEdgeTime) {
-    const uint32_t interval = nowMs - _lastObservedEdgeTimeMs;
-    if (_activeRun.minimumAcceptedEdgeIntervalMs == 0 ||
-        interval < _activeRun.minimumAcceptedEdgeIntervalMs) {
-      _activeRun.minimumAcceptedEdgeIntervalMs = interval;
+  auto recordInto = [&](DiagnosticActiveData &active) {
+    ++active.run.observedEdges;
+    if (active.lastObservedEdgeTimeMs.has_value()) {
+      const uint32_t interval = nowMs - *active.lastObservedEdgeTimeMs;
+      if (active.run.minimumAcceptedEdgeIntervalMs == 0 ||
+          interval < active.run.minimumAcceptedEdgeIntervalMs) {
+        active.run.minimumAcceptedEdgeIntervalMs = interval;
+      }
     }
-  }
-  _lastObservedEdgeTimeMs = nowMs;
-  _hasObservedEdgeTime = true;
+    active.lastObservedEdgeTimeMs = nowMs;
+  };
+
+  match(
+      _diagnosticState, [](DiagnosticIdle &) {},
+      [&](DiagnosticMoving &moving) { recordInto(moving.active); },
+      [&](DiagnosticStopping &stopping) { recordInto(stopping.active); });
 }
 
 auto ResistanceLevel::level() const -> uint8_t { return getLevel(); }
@@ -153,9 +158,9 @@ void ResistanceLevel::poll() {
   const bool limitActive = (sys.digitalRead(limitPin) != 0);
 
   const uint32_t now = sys.millis();
-  const uint32_t pollGapMs = _hasPollTime ? now - _lastPollTimeMs : 0;
+  const uint32_t pollGapMs =
+      _lastPollTimeMs.has_value() ? (now - *_lastPollTimeMs) : 0;
   _lastPollTimeMs = now;
-  _hasPollTime = true;
 
   // Derived Direction States
   const bool isMovingBack = pinBackRaw && !pinForwardRaw;

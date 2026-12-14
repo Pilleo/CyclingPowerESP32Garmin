@@ -11,7 +11,7 @@
 
 ## Architecture & Design
 
-In each iteration of `BikeComputer::update()`, `Cadence::poll()` and `ResistanceLevel::poll()` sample the bike's reed/Hall cadence switch and motorized optical resistance encoder, `Power::calculate()` estimates Watts, and every `510 ms` (`TIME_PERIOD_FOR_SENDING_DATA`) a single `CyclingTelemetry` snapshot is sent to `BLECyclingPowerService::updateData()` while `StatusLed` blinks at the current cadence. Hardware calls and the BLE stack are injected via interfaces (`ISystemWrapper`, `IBleService`, `IBleStackAdapter`) so core logic runs in native host tests.
+In each iteration of `BikeComputer::update()`, `Cadence::poll()` and `ResistanceLevel::poll()` sample the bike's reed/Hall cadence switch and motorized optical resistance encoder, `Power::calculate()` estimates Watts, and every `510 ms` (`TIME_PERIOD_FOR_SENDING_DATA`) a single `CyclingTelemetry` snapshot is sent to `BLECyclingPowerService::updateData()` while `StatusLed` blinks at the current cadence. Hardware calls and the BLE stack are injected via interfaces (`ISystemWrapper`, `IBleService`, `IBleStackAdapter`) so core logic runs in native host tests, and stateful transitions use C++17 exhaustive state machines (`std::variant` via [src/StateMachine.h](src/StateMachine.h) and enum `switch` checks enforced with `-Werror=switch`).
 
 ### Key Components
 

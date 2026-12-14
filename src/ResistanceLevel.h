@@ -3,7 +3,9 @@
 
 #include "SystemWrapper.h"
 #include "ResistanceModel.h"
+#include "StateMachine.h"
 #include <cstdint>
+#include <optional>
 
 struct ResistanceLevelPins {
   const uint8_t backwards;
@@ -79,23 +81,33 @@ private:
   uint16_t positionChangeCounter;
   ResistanceModelState _model{};
 
-  bool _runActive = false;
-  bool _completedRunAvailable = false;
-  bool _stopping = false;
-  bool _hasPollTime = false;
-  bool _hasObservedEdgeTime = false;
-  uint32_t _lastPollTimeMs = 0;
-  uint32_t _stopStartedTimeMs = 0;
-  uint32_t _pendingStoppedSamples = 0;
-  uint32_t _lastObservedEdgeTimeMs = 0;
-  ResistanceRunDiagnostics _activeRun{};
-  ResistanceRunDiagnostics _completedRun{};
+  struct DiagnosticIdle {};
 
-  void beginDiagnosticRun(ResistanceDirection direction);
+  struct DiagnosticActiveData {
+    ResistanceRunDiagnostics run{};
+    std::optional<uint32_t> lastObservedEdgeTimeMs;
+  };
+
+  struct DiagnosticMoving {
+    DiagnosticActiveData active{};
+  };
+
+  struct DiagnosticStopping {
+    DiagnosticActiveData active{};
+    uint32_t stopStartedTimeMs = 0;
+    uint32_t pendingStoppedSamples = 0;
+  };
+
+  using DiagnosticRunState =
+      std::variant<DiagnosticIdle, DiagnosticMoving, DiagnosticStopping>;
+
+  DiagnosticRunState _diagnosticState{DiagnosticIdle{}};
+  std::optional<ResistanceRunDiagnostics> _completedRun;
+  std::optional<uint32_t> _lastPollTimeMs;
+
   void updateRunDiagnostics(ResistanceDirection direction, uint32_t nowMs,
                             uint32_t pollGapMs);
   void recordObservedEdge(uint32_t nowMs);
-  void completeDiagnosticRun();
 
   static constexpr uint8_t MIN_LEVEL = 1;
   static constexpr unsigned long DEBOUNCE_TIME_MS = 8;

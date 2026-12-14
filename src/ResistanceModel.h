@@ -47,6 +47,26 @@ constexpr uint32_t MOVEMENT_TIMEOUT_MS = 50;
 // [50, 1700] ms advance lastAcceptedEdgeTimeMs without changing counter (dead zone).
 constexpr uint32_t PAUSE_TIMEOUT_MS = 1700;
 
+enum class EdgeTiming : uint8_t {
+  Bounce,
+  ActiveMovement,
+  DeadZone,
+  LongPause
+};
+
+constexpr auto classifyEdgeTiming(const uint32_t sampleTimeMs) -> EdgeTiming {
+  if (sampleTimeMs <= DEBOUNCE_TIME_MS) {
+    return EdgeTiming::Bounce;
+  }
+  if (sampleTimeMs < MOVEMENT_TIMEOUT_MS) {
+    return EdgeTiming::ActiveMovement;
+  }
+  if (sampleTimeMs > PAUSE_TIMEOUT_MS) {
+    return EdgeTiming::LongPause;
+  }
+  return EdgeTiming::DeadZone;
+}
+
 inline auto levelForCounter(const uint16_t counter,
                             const uint8_t previousLevel) -> uint8_t {
   for (const auto &range : LEVEL_RANGES) {
@@ -65,39 +85,73 @@ inline auto reduceResistance(const ResistanceModelState &current,
   using namespace resistance_model_detail;
   ResistanceModelState next = current;
 
-  if (event.minimumLimitActive &&
-      event.direction != ResistanceDirection::Forward) {
-    next.counter = 0;
-    next.level = 1;
+  if (event.minimumLimitActive) {
+    switch (event.direction) {
+    case ResistanceDirection::Forward:
+      break;
+    case ResistanceDirection::Stopped:
+    case ResistanceDirection::Backward:
+    case ResistanceDirection::Invalid:
+      next.counter = 0;
+      next.level = 1;
+      break;
+    }
   }
   if (!event.positionEdge) {
     return next;
   }
 
-  const uint32_t sampleTime =
-      event.timestampMs - current.lastAcceptedEdgeTimeMs;
-  if (sampleTime <= DEBOUNCE_TIME_MS) {
+  const EdgeTiming timing =
+      classifyEdgeTiming(event.timestampMs - current.lastAcceptedEdgeTimeMs);
+  switch (timing) {
+  case EdgeTiming::Bounce:
     return next;
+  case EdgeTiming::ActiveMovement:
+  case EdgeTiming::DeadZone:
+  case EdgeTiming::LongPause:
+    break;
   }
+
   next.lastAcceptedEdgeTimeMs = event.timestampMs;
 
-  const bool consistent = sampleTime < MOVEMENT_TIMEOUT_MS;
-  const bool longPause = sampleTime > PAUSE_TIMEOUT_MS;
-  if (event.direction == ResistanceDirection::Forward) {
-    if ((consistent && current.lastValidDirection ==
-                           ResistanceDirection::Forward) ||
-        longPause) {
+  switch (event.direction) {
+  case ResistanceDirection::Forward:
+    switch (timing) {
+    case EdgeTiming::LongPause:
       ++next.counter;
+      break;
+    case EdgeTiming::ActiveMovement:
+      if (current.lastValidDirection == ResistanceDirection::Forward) {
+        ++next.counter;
+      }
+      break;
+    case EdgeTiming::DeadZone:
+    case EdgeTiming::Bounce:
+      break;
     }
     next.lastValidDirection = ResistanceDirection::Forward;
-  } else if (event.direction == ResistanceDirection::Backward) {
-    if (next.counter > 0 &&
-        (longPause ||
-         (consistent && current.lastValidDirection ==
-                            ResistanceDirection::Backward))) {
-      --next.counter;
+    break;
+  case ResistanceDirection::Backward:
+    if (next.counter > 0) {
+      switch (timing) {
+      case EdgeTiming::LongPause:
+        --next.counter;
+        break;
+      case EdgeTiming::ActiveMovement:
+        if (current.lastValidDirection == ResistanceDirection::Backward) {
+          --next.counter;
+        }
+        break;
+      case EdgeTiming::DeadZone:
+      case EdgeTiming::Bounce:
+        break;
+      }
     }
     next.lastValidDirection = ResistanceDirection::Backward;
+    break;
+  case ResistanceDirection::Stopped:
+  case ResistanceDirection::Invalid:
+    break;
   }
 
   next.level = levelForCounter(next.counter, next.level);

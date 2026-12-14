@@ -6,6 +6,7 @@
 enum class CadencePhase : uint8_t {
   Starting,
   Moving,
+  Coasting,
   Stopped,
   SleepReady,
 };
@@ -91,15 +92,41 @@ inline auto evaluateCadence(CadenceModelState state, const uint32_t nowMs)
       state.phase = CadencePhase::Moving;
     } else {
       const uint32_t idleTime = nowMs - state.lastAcceptedPulseTimeMs;
-      if (idleTime > CADENCE_SLEEP_TIMEOUT_MS) {
+      switch (state.phase) {
+      case CadencePhase::Starting:
+        if (idleTime > CADENCE_SLEEP_TIMEOUT_MS) {
+          state.rpm = 0.0F;
+          state.phase = CadencePhase::SleepReady;
+        } else if (idleTime > CADENCE_STOP_TIMEOUT_MS) {
+          state.rpm = 0.0F;
+          state.phase = CadencePhase::Stopped;
+        }
+        break;
+      case CadencePhase::Moving:
+      case CadencePhase::Coasting:
+        if (idleTime > CADENCE_SLEEP_TIMEOUT_MS) {
+          state.rpm = 0.0F;
+          state.phase = CadencePhase::SleepReady;
+        } else if (idleTime > CADENCE_STOP_TIMEOUT_MS) {
+          state.rpm = 0.0F;
+          state.phase = CadencePhase::Stopped;
+        } else if (state.rpm > 0.0F && state.lastEvaluationIntervalMs > 0U &&
+                   evaluationInterval > state.lastEvaluationIntervalMs) {
+          state.rpm = 60000.0F / static_cast<float>(evaluationInterval);
+          state.phase = CadencePhase::Coasting;
+        }
+        break;
+      case CadencePhase::Stopped:
+        if (idleTime > CADENCE_SLEEP_TIMEOUT_MS) {
+          state.rpm = 0.0F;
+          state.phase = CadencePhase::SleepReady;
+        } else {
+          state.rpm = 0.0F;
+        }
+        break;
+      case CadencePhase::SleepReady:
         state.rpm = 0.0F;
-        state.phase = CadencePhase::SleepReady;
-      } else if (idleTime > CADENCE_STOP_TIMEOUT_MS) {
-        state.rpm = 0.0F;
-        state.phase = CadencePhase::Stopped;
-      } else if (state.rpm > 0.0F && state.lastEvaluationIntervalMs > 0U &&
-                 evaluationInterval > state.lastEvaluationIntervalMs) {
-        state.rpm = 60000.0F / static_cast<float>(evaluationInterval);
+        break;
       }
     }
   }
