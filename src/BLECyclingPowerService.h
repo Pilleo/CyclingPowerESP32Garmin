@@ -8,6 +8,7 @@
 #ifndef NATIVE_TEST
 #include <Arduino.h>
 #endif
+#include <atomic>
 #include "IBleService.h"
 #include "IBleStackAdapter.h"
 #include "CpsControlPoint.h"
@@ -29,11 +30,10 @@ private:
     IBleStackAdapter::CharHandle _cscControlPointCharacteristic = nullptr;
     IBleStackAdapter::CharHandle _batteryLevelCharacteristic = nullptr;
 
-    bool _deviceConnected = false;
-    uint32_t _lastBaseCscWheelRevolutions = 0;
-    uint32_t _lastBaseCpsWheelRevolutions = 0;
-    int64_t _cscWheelRevolutionOffset = 0;
-    CpsControlPoint _cpsControlPoint;
+    std::atomic<bool> _deviceConnected{false};
+    std::atomic<bool> _batteryNotifiedForConnection{false};
+    std::atomic<uint32_t> _lastBaseWheelRevolutions{0};
+    CpsControlPoint _wheelControlPoint;
 
     // Private helper methods for setup
     void setupPowerService();

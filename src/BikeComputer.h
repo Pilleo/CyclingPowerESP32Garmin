@@ -43,29 +43,11 @@ public:
         _resistance.begin();
         _led.setup();
         _bleService.start();
-#if USE_INTERRUPTS
-        setupInterrupts();
-#endif
-    }
-
-    void setupInterrupts() const {
-        _cadence.enableInterrupt();
-        _resistance.enableInterrupt();
-
-        // Attach interrupts using the config
-        _sys.attachInterrupt(_config.cadencePin, Cadence::isr, FALLING);
-        _sys.attachInterrupt(_config.resPositionPin, ResistanceLevel::isrPosition, CHANGE);
-        _sys.attachInterrupt(_config.resMinLevelLimitPin, ResistanceLevel::isrLimit, RISING);
-
-        // Note: resBackwardsPin and resForwardPin are not attached here,
-        // but they are now documented in the config object.
     }
 
     void update() {
-#if !USE_INTERRUPTS
         _cadence.poll();
         _resistance.poll();
-#endif
         const CadenceReading cadence = _cadence.reading();
 
 #ifndef NATIVE_TEST

@@ -31,14 +31,20 @@ struct LevelRange {
   uint8_t level;
 };
 
+// Calibrated optical encoder pulse-counter bands per resistance level (1-16).
+// Gaps between bands intentionally latch previousLevel to prevent oscillation.
 constexpr LevelRange LEVEL_RANGES[] = {
     {0, 29, 1},      {170, 190, 2}, {281, 308, 3}, {360, 374, 4},
     {411, 429, 5},   {461, 476, 6}, {501, 519, 7}, {531, 549, 8},
     {561, 575, 9},   {591, 601, 10},{611, 627, 11},{631, 641, 12},
     {653, 661, 13},  {666, 679, 14},{681, 690, 15},{692, 65535, 16}};
 
+// Edges arriving <= 8 ms after the previous accepted edge are rejected as bounce.
 constexpr uint32_t DEBOUNCE_TIME_MS = 8;
+// Active motor movement expects edges < 50 ms apart.
 constexpr uint32_t MOVEMENT_TIMEOUT_MS = 50;
+// Edges > 1700 ms apart start a new movement burst immediately; edges inside
+// [50, 1700] ms advance lastAcceptedEdgeTimeMs without changing counter (dead zone).
 constexpr uint32_t PAUSE_TIMEOUT_MS = 1700;
 
 inline auto levelForCounter(const uint16_t counter,
@@ -52,6 +58,7 @@ inline auto levelForCounter(const uint16_t counter,
 }
 } // namespace resistance_model_detail
 
+// Reduces active-HIGH forward/backward/limit signals and position edges into resistance state.
 inline auto reduceResistance(const ResistanceModelState &current,
                              const ResistanceEvent &event)
     -> ResistanceModelState {

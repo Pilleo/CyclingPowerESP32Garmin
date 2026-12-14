@@ -1,7 +1,5 @@
 #include "ResistanceLevel.h"
 
-ResistanceLevel *ResistanceLevel::_instance = nullptr;
-
 auto classifyResistanceDirection(const bool forwardActive,
                                  const bool backwardActive)
     -> ResistanceDirection {
@@ -112,91 +110,24 @@ void ResistanceLevel::recordObservedEdge(const uint32_t nowMs) {
   _hasObservedEdgeTime = true;
 }
 
-void ResistanceLevel::enableInterrupt() { _instance = this; }
-
-void ResistanceLevel::isrPosition() {
-  if (_instance != nullptr) {
-    _instance->handlePositionInterrupt();
-  }
-}
-
-void ISR_ATTR ResistanceLevel::handlePositionInterrupt() {
-  const bool currentPos = (sys.digitalRead(positionPin) != 0);
-  if (currentPos != oldPositionState) {
-    oldPositionState = currentPos;
-
-    const uint32_t now = sys.millis();
-    const bool pinBack = (sys.digitalRead(backwardsPin) != 0);
-    const bool pinFwd = (sys.digitalRead(forwardsPin) != 0);
-    const bool isMovingBack = pinBack && !pinFwd;
-    const bool isMovingForward = pinFwd && !pinBack;
-
-    // Safety: Check limit switch during position pulses too (catch-all for
-    // drift)
-    if (!isMovingForward && sys.digitalRead(limitPin) != 0) {
-      onLimitReset();
-    }
-
-    onPositionPulse(now, isMovingForward, isMovingBack);
-  }
-}
-
-void ResistanceLevel::isrLimit() {
-  if (_instance != nullptr) {
-    _instance->handleLimitInterrupt();
-  }
-}
-
-void ISR_ATTR ResistanceLevel::handleLimitInterrupt() {
-  const bool pinFwd = (sys.digitalRead(forwardsPin) != 0);
-  const bool pinBack = (sys.digitalRead(backwardsPin) != 0);
-  const bool isMovingForward = pinFwd && !pinBack;
-
-  if (!isMovingForward && sys.digitalRead(limitPin) != 0) {
-    onLimitReset();
-  }
-}
-
-void ResistanceLevel::update() {
-  // In interrupt mode, this function is now a no-op.
-  // The logic has been moved to the ISR handlers.
-}
-
 auto ResistanceLevel::level() const -> uint8_t { return getLevel(); }
 
-auto ResistanceLevel::getLevel() const -> uint8_t {
-  // uint8_t is usually atomic, but let's be strict
-  // Since this is 'const', we need to cast away constness or rely on mutable
-  // sys? ISystemWrapper& sys is not const in the header.
-
-  // Actually, we can just return the volatile.
-  // The risk is low for level.
-  return currentLevel;
-}
+auto ResistanceLevel::getLevel() const -> uint8_t { return currentLevel; }
 
 auto ResistanceLevel::getPositionChangeCounter() const -> uint16_t {
-  // We need to cast 'this' to non-const to access sys?
-  // Or make sys mutable.
-  // Or just accept that sys.noInterrupts() changes system state, not object
-  // state.
-  const ResistanceLevel *nonConstThis = const_cast<ResistanceLevel *>(this);
-
-  nonConstThis->sys.disableInterrupts();
-  const uint16_t snap = positionChangeCounter;
-  nonConstThis->sys.enableInterrupts();
-  return snap;
+  return positionChangeCounter;
 }
 
-void ISR_ATTR ResistanceLevel::onLimitReset() {
+void ResistanceLevel::onLimitReset() {
   _model = reduceResistance(
       _model, {lastPulseTimestamp, ResistanceDirection::Stopped, false, true});
   positionChangeCounter = _model.counter;
   currentLevel = _model.level;
 }
 
-void ISR_ATTR ResistanceLevel::onPositionPulse(const uint32_t timestampMs,
-                                               const bool isMovingForward,
-                                               const bool isMovingBack) {
+void ResistanceLevel::onPositionPulse(const uint32_t timestampMs,
+                                      const bool isMovingForward,
+                                      const bool isMovingBack) {
   const ResistanceDirection direction =
       classifyResistanceDirection(isMovingForward, isMovingBack);
   _model.counter = positionChangeCounter;

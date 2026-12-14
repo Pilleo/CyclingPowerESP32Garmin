@@ -4,13 +4,7 @@
 #include <cstdint>
 #include "SystemWrapper.h"
 #include "CadenceModel.h"
-// ESP32 specific attribute for ISRs to run from RAM (faster/safer)
-#ifdef ESP32
-#include "esp_attr.h"
-#define ISR_ATTR IRAM_ATTR
-#else
-#define ISR_ATTR
-#endif
+
 class Cadence {
 public:
     explicit Cadence(uint8_t pinn, ISystemWrapper &sys) noexcept;
@@ -19,8 +13,7 @@ public:
 
     /**
      * @brief Polling Driver.
-     * Checks the physical pin state. If a pulse is detected, triggers onPulse().
-     * Call this in the main loop if NOT using interrupts.
+     * Checks the physical pin state. If a falling-edge pulse is detected, triggers onPulse().
      */
     void poll();
 
@@ -38,26 +31,14 @@ public:
 
     auto totalRevs() const -> uint32_t;
 
-    // Core Logic (Public for Tests/ISRs)
+    // Core Logic (Public for Tests)
     void onPulse(uint32_t timestampMs);
-
-    // NEW: ISR Entry Points
-    // Sets the static instance pointer to 'this'
-    void enableInterrupt();
-
-    // The actual code to run inside the ISR (Instance context)
-    void ISR_ATTR handleInterrupt();
-
-    // The static function to attach to the microcontroller (Global context)
-    static void isr();
 
 private:
     ISystemWrapper &sys;
     const uint8_t pin;
-    bool oldState; // Used only by poll()
+    bool oldState; // Used by poll()
     CadenceModelState _state;
-    // NEW: Static pointer to the active instance
-    static Cadence *_instance;
 };
 
 #endif //CADENCE_H

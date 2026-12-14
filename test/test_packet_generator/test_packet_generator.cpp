@@ -169,6 +169,18 @@ void test_packet_zero_values() {
   TEST_ASSERT_EQUAL_HEX8(0x00, buffer[7]);
 }
 
+void test_generate_packet_from_explicit_wheel_revs() {
+  uint8_t buffer[BlePacketGenerator::MAX_PACKET_SIZE] = {};
+  const size_t len = BlePacketGenerator::generatePacketFromWheelRevs(
+      250, 123456, 10, 1024, buffer);
+
+  TEST_ASSERT_EQUAL(BlePacketGenerator::MAX_PACKET_SIZE, len);
+  TEST_ASSERT_EQUAL_UINT32(123456, readUint32Le(buffer + 4));
+  TEST_ASSERT_EQUAL_UINT16(2048, readUint16Le(buffer + 8));
+  TEST_ASSERT_EQUAL_UINT16(10, readUint16Le(buffer + 10));
+  TEST_ASSERT_EQUAL_UINT16(1024, readUint16Le(buffer + 12));
+}
+
 int main(int argc, char **argv) {
   UNITY_BEGIN();
   RUN_TEST(test_packet_structure_compliance);
@@ -176,5 +188,6 @@ int main(int argc, char **argv) {
   RUN_TEST(test_packet_zero_values);
   RUN_TEST(test_consecutive_packets_produce_expected_speed);
   RUN_TEST(test_wheel_event_time_rollover_preserves_speed);
+  RUN_TEST(test_generate_packet_from_explicit_wheel_revs);
   return UNITY_END();
 }

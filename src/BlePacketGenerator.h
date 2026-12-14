@@ -37,6 +37,36 @@ public:
     // This factor is used to convert crank event time to wheel event time, which has a different resolution.
 
     /**
+     * @brief Packs power and cadence data into a BLE packet using an explicit wheel revolution count.
+     * @param powerWatts The instantaneous power in watts.
+     * @param cumulativeWheelRevs Cumulative wheel revolutions (already offset-adjusted if applicable).
+     * @param totalCrankRevs The total number of crank revolutions.
+     * @param lastCrankTime The time of the last crank event in 1/1024s resolution.
+     * @param buffer The output buffer for the generated packet. Must be at least MAX_PACKET_SIZE bytes.
+     * @return The number of bytes written to the buffer.
+     */
+    static size_t generatePacketFromWheelRevs(const uint16_t powerWatts,
+                                              const uint32_t cumulativeWheelRevs,
+                                              const uint32_t totalCrankRevs,
+                                              const uint16_t lastCrankTime,
+                                              uint8_t *buffer)
+    {
+        CyclingPowerMeasurement packet{};
+        packet.flags = CPM_FLAG_WHEEL_REV_DATA_PRESENT | CPM_FLAG_CRANK_REV_DATA_PRESENT;
+        packet.instantaneousPower = static_cast<int16_t>(powerWatts);
+
+        packet.cumulativeWheelRevs = cumulativeWheelRevs;
+        packet.lastWheelEventTime =
+            static_cast<uint16_t>(lastCrankTime * 2U);
+
+        packet.cumulativeCrankRevs = static_cast<uint16_t>(totalCrankRevs);
+        packet.lastCrankEventTime = lastCrankTime;
+
+        memcpy(buffer, &packet, MAX_PACKET_SIZE);
+        return MAX_PACKET_SIZE;
+    }
+
+    /**
      * @brief Packs power and cadence data into a BLE packet.
      * @param powerWatts The instantaneous power in watts.
      * @param totalCrankRevs The total number of crank revolutions.
@@ -49,19 +79,9 @@ public:
                                  const uint16_t lastCrankTime,
                                  uint8_t *buffer)
     {
-        CyclingPowerMeasurement packet{};
-        packet.flags = CPM_FLAG_WHEEL_REV_DATA_PRESENT | CPM_FLAG_CRANK_REV_DATA_PRESENT;
-        packet.instantaneousPower = static_cast<int16_t>(powerWatts);
-
-        packet.cumulativeWheelRevs = totalCrankRevs * WHEEL_TO_CRANK_REVOLUTION_RATIO;
-        packet.lastWheelEventTime =
-            static_cast<uint16_t>(lastCrankTime * 2U);
-
-        packet.cumulativeCrankRevs = static_cast<uint16_t>(totalCrankRevs);
-        packet.lastCrankEventTime = lastCrankTime;
-
-        memcpy(buffer, &packet, MAX_PACKET_SIZE);
-        return MAX_PACKET_SIZE;
+        return generatePacketFromWheelRevs(
+            powerWatts, totalCrankRevs * WHEEL_TO_CRANK_REVOLUTION_RATIO,
+            totalCrankRevs, lastCrankTime, buffer);
     }
 };
 

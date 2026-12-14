@@ -118,7 +118,7 @@ void test_power_interpolation_parametrized() {
       {90.5f, 2, 137, "Cadence 90.5, Level 2"},
       {99.5f, 2, 161, "Cadence 99.5, Level 2"},
       {70.5f, 16, 442, "Cadence 70.5, Level 16"},
-      {70.9f, 16, 446, "Cadence 70.5, Level 16"}
+      {70.9f, 16, 446, "Cadence 70.9, Level 16"}
 
   };
 
@@ -146,17 +146,15 @@ void test_power_level_bounds_safety() {
   TEST_ASSERT_EQUAL_MESSAGE(powerAtLevel1, powerAtLevel0,
                             "Level 0 should map to Level 1 safety defaults");
 
-  // Case B: Level 17 (Out of bounds)
-  // Logic: Clamps to Index 0 (Level 1) due to the ternary check failing?
-  // Check code: `(resistanceLevel > 0 && resistanceLevel <= 16) ? ... : 0;`
-  // Yes, invalid levels default to Index 0 (Level 1).
+  // Case B: Level 17 (Out of bounds) clamps to Level 16 (Index 15)
+  uint16_t powerAtLevel16 = Power::calculate({16, standardCadence});
   uint16_t powerAtLevel17 = Power::calculate({17, standardCadence});
-  TEST_ASSERT_EQUAL_MESSAGE(powerAtLevel1, powerAtLevel17,
-                            "Level 17 should map to Level 1 safety defaults");
+  TEST_ASSERT_EQUAL_MESSAGE(powerAtLevel16, powerAtLevel17,
+                            "Level 17 should clamp to Level 16");
 
-  // Case C: Max Byte (255)
+  // Case C: Max Byte (255) clamps to Level 16 (Index 15)
   uint16_t powerAtMax = Power::calculate({255, standardCadence});
-  TEST_ASSERT_EQUAL(powerAtLevel1, powerAtMax);
+  TEST_ASSERT_EQUAL(powerAtLevel16, powerAtMax);
 }
 
 /**
@@ -224,6 +222,24 @@ void test_power_all_levels() {
     }
   }
 }
+void test_power_lut_monotonic_across_all_cadences_and_levels() {
+  for (int rpm = 20; rpm <= 100; ++rpm) {
+    uint16_t prevLevelPower = 0;
+    for (uint8_t level = 1; level <= 16; ++level) {
+      const uint16_t current = Power::calculate({level, static_cast<float>(rpm)});
+      TEST_ASSERT_TRUE(current >= prevLevelPower);
+      prevLevelPower = current;
+
+      if (rpm > 20) {
+        const uint16_t prevRpmPower =
+            Power::calculate({level, static_cast<float>(rpm - 1)});
+        TEST_ASSERT_TRUE(current >= prevRpmPower);
+      }
+    }
+  }
+  TEST_ASSERT_EQUAL_UINT16(345, Power::calculate({10, 78.0f}));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_power_initialization);
@@ -237,5 +253,6 @@ int main() {
   RUN_TEST(test_power_negative_cadence);
   RUN_TEST(test_power_cadence_boundary_behavior);
   RUN_TEST(test_power_all_levels);
+  RUN_TEST(test_power_lut_monotonic_across_all_cadences_and_levels);
   return UNITY_END();
 }

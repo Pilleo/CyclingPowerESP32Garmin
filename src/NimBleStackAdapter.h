@@ -81,7 +81,7 @@ public:
     }
 
     void startService(const char *uuid) override {
-        // NimBLE-Arduino 2.5 starts services with the server. The former
+        // NimBLE-Arduino 2.5+ starts services with the server. The former
         // NimBLEService::start() call is deprecated and intentionally has no
         // effect, so the platform adapter has nothing to do here.
         (void) uuid;

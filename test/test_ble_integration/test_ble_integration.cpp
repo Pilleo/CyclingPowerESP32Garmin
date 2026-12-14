@@ -55,7 +55,7 @@ void setUp() {
   computer = new (computerBuffer)
       BikeComputer(mockSys, *realCadence, *realResistance, mockBle, testConfig);
 
-  computer->setup(); // This now calls setupInterrupts() internally
+  computer->setup();
 }
 
 void tearDown() {
@@ -64,11 +64,8 @@ void tearDown() {
 
 // Helper to simulate a cadence pulse
 void simulateCadencePulse(uint32_t durationMs) {
-  // Note: computer->update() no longer polls, but we call it to trigger BLE
-  // updates/calculations. The ISRs are triggered immediately by setPinState.
-
   mockSys.setPinState(PIN_CADENCE,
-                      false); // Magnet passes (Falling Edge -> ISR Triggered)
+                      false); // Magnet passes (Falling Edge -> polled in update())
   mockSys.advanceTime(50);    // Debounce time
   computer->update();
 
@@ -87,12 +84,12 @@ void simulateResistanceLevelChange(int targetLevel) {
   int targetLoops = 208;
 
   for (int i = 0; i < targetLoops; i++) {
-    // Toggle Position Pin (Edge 1) -> ISR Triggered
+    // Toggle Position Pin (Edge 1) -> polled in update()
     mockSys.setPinState(RESISTANCE_PINS.position, false);
     mockSys.advanceTime(10);
     computer->update();
 
-    // Toggle Position Pin (Edge 2) -> ISR Triggered
+    // Toggle Position Pin (Edge 2) -> polled in update()
     mockSys.setPinState(RESISTANCE_PINS.position, true);
     mockSys.advanceTime(10);
     computer->update();
@@ -136,7 +133,7 @@ void simulate_rpm(int rpm, int durationMs) {
 
   int elapsed = 0;
   while (elapsed < durationMs) {
-    // 1. Pulse Start (Low) -> Trigger ISR
+    // 1. Pulse Start (Low) -> polled in update()
     mockSys.setPinState(PIN_CADENCE, false);
     computer->update();
 

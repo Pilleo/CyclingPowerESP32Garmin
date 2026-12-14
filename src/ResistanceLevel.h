@@ -4,12 +4,6 @@
 #include "SystemWrapper.h"
 #include "ResistanceModel.h"
 #include <cstdint>
-#ifdef ESP32
-#include "esp_attr.h"
-#define ISR_ATTR IRAM_ATTR
-#else
-#define ISR_ATTR
-#endif
 
 struct ResistanceLevelPins {
   const uint8_t backwards;
@@ -62,27 +56,13 @@ public:
    * @param isMovingBack True if the Backward pin signals movement.
    */
   void onPositionPulse(uint32_t timestampMs, bool isMovingForward,
-                       bool isMovingBack) ISR_ATTR;
+                       bool isMovingBack);
 
   /**
    * @brief Triggered when the limit switch is active and movement is not
    * forward. Resets calibration.
    */
-  void onLimitReset() ISR_ATTR;
-
-  // NEW: ISR Entry Points
-  void enableInterrupt();
-
-  void handlePositionInterrupt() ISR_ATTR;
-
-  static void isrPosition() ISR_ATTR;
-
-  // NEW: ISR for Limit Switch
-  void handleLimitInterrupt() ISR_ATTR;
-
-  static void isrLimit() ISR_ATTR;
-
-  void update();
+  void onLimitReset();
 
 private:
   ISystemWrapper &sys;
@@ -91,16 +71,12 @@ private:
   const uint8_t positionPin;
   const uint8_t forwardsPin;
 
-  volatile bool oldPositionState;
+  bool oldPositionState;
 
-  // Volatile: Accessed by future ISRs
-  volatile uint8_t currentLevel;
-  volatile uint32_t lastPulseTimestamp;
-  volatile bool prevDirectionWasForward;
-  volatile uint16_t positionChangeCounter;
-  volatile bool _limitInterruptFlag = false;
-  volatile bool _positionInterruptFlag = false;
-  volatile uint32_t _lastPositionInterruptTime = 0;
+  uint8_t currentLevel;
+  uint32_t lastPulseTimestamp;
+  bool prevDirectionWasForward;
+  uint16_t positionChangeCounter;
   ResistanceModelState _model{};
 
   bool _runActive = false;
@@ -124,8 +100,6 @@ private:
   static constexpr uint8_t MIN_LEVEL = 1;
   static constexpr unsigned long DEBOUNCE_TIME_MS = 8;
   static constexpr unsigned long RUN_STOP_CONFIRMATION_MS = 100;
-  // NEW: Static pointer
-  static ResistanceLevel *_instance;
 };
 
 #endif // RESISTANCE_LEVEL_H

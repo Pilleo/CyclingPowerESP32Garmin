@@ -21,26 +21,14 @@ void tearDown() {
 }
 
 void test_re_advertising_on_disconnect() {
-    // 1. Simulate Connection
     mockStack->simulateConnect();
     TEST_ASSERT_TRUE(service->isConnected());
 
-    // Latch the connection state (sets _oldDeviceConnected = true)
     service->updateData({100, 60, 1000});
-
-    // Reset advertising flag (it might be called on connect too depending on logic)
     mockStack->advertisingStarted = false;
 
-    // 2. Simulate Disconnect
     mockStack->simulateDisconnect();
     TEST_ASSERT_FALSE(service->isConnected());
-
-    // 3. Trigger update loop
-    // The logic "if (!deviceConnected && oldDeviceConnected)" runs inside updateData
-    // We need to call updateData to trigger the state check.
-    service->updateData({100, 60, 1000});
-
-    // 4. Assert Advertising Restarted
     TEST_ASSERT_TRUE(mockStack->advertisingStarted);
 }
 
@@ -169,6 +157,51 @@ void test_csc_control_point_sets_cumulative_wheel_value() {
     TEST_ASSERT_EQUAL_UINT32(103, wheelRevs);
 }
 
+void test_on_connect_does_not_restart_advertising() {
+    mockStack->advertisingStarted = false;
+    mockStack->simulateConnect();
+    TEST_ASSERT_TRUE(service->isConnected());
+    TEST_ASSERT_FALSE(mockStack->advertisingStarted);
+}
+
+void test_battery_level_notified_once_per_connection() {
+    mockStack->simulateConnect();
+    service->updateData({200, 90, 2000});
+    TEST_ASSERT_TRUE(mockStack->wasNotified("2A19"));
+
+    mockStack->clearNotifications();
+    service->updateData({200, 91, 3000});
+    TEST_ASSERT_FALSE(mockStack->wasNotified("2A19"));
+
+    mockStack->simulateDisconnect();
+    mockStack->simulateConnect();
+    service->updateData({200, 92, 4000});
+    TEST_ASSERT_TRUE(mockStack->wasNotified("2A19"));
+}
+
+void test_cps_and_csc_share_canonical_wheel_odometer_offset() {
+    mockStack->simulateConnect();
+    service->updateData({250, 10, 1024});
+
+    const uint8_t cpsRequest[] = {0x01, 0x64, 0x00, 0x00, 0x00};
+    mockStack->simulateWrite("2A66", cpsRequest, sizeof(cpsRequest));
+    service->updateData({250, 11, 2048});
+
+    const auto cscMeasurement = mockStack->getValue("2A5B");
+    uint32_t cscWheelRevs = 0;
+    std::memcpy(&cscWheelRevs, cscMeasurement.data() + 1, sizeof(cscWheelRevs));
+    TEST_ASSERT_EQUAL_UINT32(103, cscWheelRevs);
+
+    const uint8_t scRequest[] = {0x01, 0xC8, 0x00, 0x00, 0x00};
+    mockStack->simulateWrite("2A55", scRequest, sizeof(scRequest));
+    service->updateData({250, 12, 3072});
+
+    const auto cpsMeasurement = mockStack->getValue("2A63");
+    uint32_t cpsWheelRevs = 0;
+    std::memcpy(&cpsWheelRevs, cpsMeasurement.data() + 4, sizeof(cpsWheelRevs));
+    TEST_ASSERT_EQUAL_UINT32(203, cpsWheelRevs);
+}
+
 int main(int argc, char **argv) {
     UNITY_BEGIN();
     RUN_TEST(test_re_advertising_on_disconnect);
@@ -180,5 +213,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_advertises_speed_and_cadence_sensor_appearance);
     RUN_TEST(test_update_notifies_power_and_csc_measurements);
     RUN_TEST(test_csc_control_point_sets_cumulative_wheel_value);
+    RUN_TEST(test_on_connect_does_not_restart_advertising);
+    RUN_TEST(test_battery_level_notified_once_per_connection);
+    RUN_TEST(test_cps_and_csc_share_canonical_wheel_odometer_offset);
     return UNITY_END();
 }

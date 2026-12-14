@@ -8,7 +8,6 @@
 #include "ble_constants.h"
 #include "config.h"
 #include <array>
-#include <cstring>
 
 // Service and Characteristic UUIDs
 static constexpr const char *BATTERY_SERVICE_UUID_STR = "180F";
@@ -28,11 +27,8 @@ static constexpr uint16_t APPEARANCE_CYCLING_SPEED_AND_CADENCE = 0x0485;
 
 // Battery level (dummy value for now)
 static constexpr uint8_t DUMMY_BATTERY_LEVEL = 79;
+static constexpr uint8_t CPS_RESPONSE_CODE = 0x20;
 static constexpr uint8_t SC_RESPONSE_CODE = 0x10;
-static constexpr uint8_t SC_SET_CUMULATIVE_VALUE = 0x01;
-static constexpr uint8_t SC_RESPONSE_SUCCESS = 0x01;
-static constexpr uint8_t SC_RESPONSE_OPCODE_NOT_SUPPORTED = 0x02;
-static constexpr uint8_t SC_RESPONSE_INVALID_PARAMETER = 0x03;
 
 BLECyclingPowerService::BLECyclingPowerService(
     IBleStackAdapter &bleStack) noexcept
@@ -127,6 +123,8 @@ void BLECyclingPowerService::setupBatteryService()
   _batteryLevelCharacteristic = _bleStack.createCharacteristic(
       BATTERY_SERVICE_UUID_STR, BATTERY_LEVEL_CHAR_UUID_STR,
       IBleStackAdapter::PROP_READ | IBleStackAdapter::PROP_NOTIFY);
+  _bleStack.setCharacteristicValue(_batteryLevelCharacteristic,
+                                   DUMMY_BATTERY_LEVEL);
   _bleStack.startService(BATTERY_SERVICE_UUID_STR);
 }
 
@@ -140,38 +138,32 @@ void BLECyclingPowerService::setupAdvertising() const
 
 void BLECyclingPowerService::updateData(const CyclingTelemetry& telemetry)
 {
-  if (!_deviceConnected)
+  if (!_deviceConnected.load(std::memory_order_relaxed))
   {
     return;
   }
 
   std::array<uint8_t, BlePacketGenerator::MAX_PACKET_SIZE> payload;
 
+  const uint32_t baseWheelRevolutions =
+      telemetry.crankRevolutions * WHEEL_REVOLUTIONS_PER_CRANK_REVOLUTION;
+  _lastBaseWheelRevolutions.store(baseWheelRevolutions,
+                                  std::memory_order_relaxed);
+  const uint32_t wheelRevolutions =
+      _wheelControlPoint.apply(baseWheelRevolutions);
+
   // Generate and notify for the Cycling Power Service (Power + Cadence)
-  _lastBaseCpsWheelRevolutions = telemetry.crankRevolutions *
-                                 WHEEL_REVOLUTIONS_PER_CRANK_REVOLUTION;
-  const size_t cppPacketSize = BlePacketGenerator::generatePacket(
-      telemetry.powerWatts, telemetry.crankRevolutions,
+  const size_t cppPacketSize = BlePacketGenerator::generatePacketFromWheelRevs(
+      telemetry.powerWatts, wheelRevolutions, telemetry.crankRevolutions,
       telemetry.crankEventTime1024, payload.data());
-  const uint32_t cpsWheelRevolutions =
-      _cpsControlPoint.apply(_lastBaseCpsWheelRevolutions);
-  payload[4] = static_cast<uint8_t>(cpsWheelRevolutions);
-  payload[5] = static_cast<uint8_t>(cpsWheelRevolutions >> 8U);
-  payload[6] = static_cast<uint8_t>(cpsWheelRevolutions >> 16U);
-  payload[7] = static_cast<uint8_t>(cpsWheelRevolutions >> 24U);
 
   _bleStack.setCharacteristicValue(_powerMeasurementCharacteristic,
                                    payload.data(), cppPacketSize);
   _bleStack.notify(_powerMeasurementCharacteristic);
 
   std::array<uint8_t, CscPacketGenerator::MAX_PACKET_SIZE> cscPayload{};
-  _lastBaseCscWheelRevolutions =
-      telemetry.crankRevolutions * WHEEL_REVOLUTIONS_PER_CRANK_REVOLUTION;
-  const uint32_t cscWheelRevolutions = static_cast<uint32_t>(
-      static_cast<int64_t>(_lastBaseCscWheelRevolutions) +
-      _cscWheelRevolutionOffset);
   const size_t cscPacketSize = CscPacketGenerator::generatePacketFromCounts(
-      cscWheelRevolutions, telemetry.crankEventTime1024,
+      wheelRevolutions, telemetry.crankEventTime1024,
       static_cast<uint16_t>(telemetry.crankRevolutions),
       telemetry.crankEventTime1024,
       cscPayload.data());
@@ -179,26 +171,30 @@ void BLECyclingPowerService::updateData(const CyclingTelemetry& telemetry)
                                    cscPayload.data(), cscPacketSize);
   _bleStack.notify(_cscMeasurementCharacteristic);
 
-  _bleStack.setCharacteristicValue(_batteryLevelCharacteristic,
-                                   DUMMY_BATTERY_LEVEL);
-  _bleStack.notify(_batteryLevelCharacteristic);
+  if (!_batteryNotifiedForConnection.exchange(true, std::memory_order_relaxed))
+  {
+    _bleStack.setCharacteristicValue(_batteryLevelCharacteristic,
+                                     DUMMY_BATTERY_LEVEL);
+    _bleStack.notify(_batteryLevelCharacteristic);
+  }
 }
 
-auto BLECyclingPowerService::isConnected() -> bool { return _deviceConnected; }
+auto BLECyclingPowerService::isConnected() -> bool
+{
+  return _deviceConnected.load(std::memory_order_relaxed);
+}
 
 void BLECyclingPowerService::onConnect()
 {
-  _deviceConnected = true;
-  // Restart advertising to allow other devices to connect (if supported by the
-  // stack)
-  _bleStack.startAdvertising();
+  _batteryNotifiedForConnection.store(false, std::memory_order_relaxed);
+  _deviceConnected.store(true, std::memory_order_relaxed);
 }
 
 void BLECyclingPowerService::onDisconnect()
 {
-  _deviceConnected = false;
-  // The stack should handle cleanup, but we restart advertising to be
-  // discoverable again.
+  _deviceConnected.store(false, std::memory_order_relaxed);
+  _batteryNotifiedForConnection.store(false, std::memory_order_relaxed);
+  // Restart advertising to be discoverable again after disconnect.
   _bleStack.startAdvertising();
 }
 
@@ -209,38 +205,25 @@ void BLECyclingPowerService::onWrite(void *handle, const uint8_t *data,
   {
     return;
   }
+
+  uint8_t responseCode = 0;
   if (handle == _cpsControlPointCharacteristic)
   {
-    const CpsControlPointResponse response = _cpsControlPoint.write(
-        data, length, _lastBaseCpsWheelRevolutions);
-    _bleStack.setCharacteristicValue(_cpsControlPointCharacteristic,
-                                     response.bytes, sizeof(response.bytes));
-    _bleStack.indicate(_cpsControlPointCharacteristic);
-    return;
+    responseCode = CPS_RESPONSE_CODE;
   }
-  if (handle != _cscControlPointCharacteristic)
+  else if (handle == _cscControlPointCharacteristic)
+  {
+    responseCode = SC_RESPONSE_CODE;
+  }
+  else
   {
     return;
   }
-  const uint8_t opcode = data[0];
-  uint8_t result = SC_RESPONSE_OPCODE_NOT_SUPPORTED;
-  if (opcode == SC_SET_CUMULATIVE_VALUE)
-  {
-    if (length == 5)
-    {
-      uint32_t requested;
-      std::memcpy(&requested, data + 1, sizeof(requested));
-      _cscWheelRevolutionOffset = static_cast<int64_t>(requested) -
-                                  static_cast<int64_t>(_lastBaseCscWheelRevolutions);
-      result = SC_RESPONSE_SUCCESS;
-    }
-    else
-    {
-      result = SC_RESPONSE_INVALID_PARAMETER;
-    }
-  }
-  const uint8_t response[] = {SC_RESPONSE_CODE, opcode, result};
-  _bleStack.setCharacteristicValue(_cscControlPointCharacteristic, response,
-                                   sizeof(response));
-  _bleStack.indicate(_cscControlPointCharacteristic);
+
+  const CpsControlPointResponse response = _wheelControlPoint.write(
+      data, length, _lastBaseWheelRevolutions.load(std::memory_order_relaxed),
+      responseCode);
+  _bleStack.setCharacteristicValue(handle, response.bytes,
+                                   sizeof(response.bytes));
+  _bleStack.indicate(handle);
 }

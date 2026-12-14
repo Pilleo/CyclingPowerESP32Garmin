@@ -35,7 +35,6 @@ namespace {
 #if !defined(EMBEDDED_TEST) && !defined(UNIT_TEST)
 
 void setup() {
-    pinMode(config.ledPin, OUTPUT);
     Serial.begin(SERIAL_BAUD_RATE);
     Serial.println("Start");
     computer.setup();

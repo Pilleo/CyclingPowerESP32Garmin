@@ -18,9 +18,6 @@ void setUp(void) {
 
   resistanceLevelInstance = new ResistanceLevel(PINS, mockSys);
   resistanceLevelInstance->begin(); // Initialize hardware state
-  resistanceLevelInstance->enableInterrupt();
-  mockSys.attachInterrupt(PINS.position, ResistanceLevel::isrPosition, CHANGE);
-  mockSys.attachInterrupt(PINS.limit, ResistanceLevel::isrLimit, RISING);
 }
 
 void tearDown(void) {
@@ -28,16 +25,17 @@ void tearDown(void) {
   resistanceLevelInstance = nullptr;
 }
 
-// Helper: Simulates a pin toggle.
+// Helper: Simulates a pin toggle and polls it.
 // INCREMENTS 'time' by 10ms internally.
 void simulate_position_change(unsigned long &time) {
   // Ensure enough time passes for the debouncing (sampleTime > 8)
   time += 10;
   mockSys.setMillis(time);
 
-  // Toggle the position pin state, which triggers the mock ISR
+  // Toggle the position pin state and poll
   bool currentState = mockSys.digitalRead(PINS.position);
   mockSys.setPinState(PINS.position, !currentState);
+  resistanceLevelInstance->poll();
 }
 
 // ==========================================
@@ -64,8 +62,9 @@ void test_resistance_limit_switch_reset() {
   mockSys.setPinState(PINS.backwards, true);
   mockSys.setPinState(PINS.forwards, false);
 
-  // 3. Simulate limitPin going HIGH, which triggers the mock ISR
+  // 3. Simulate limitPin going HIGH and poll
   mockSys.setPinState(PINS.limit, true);
+  resistanceLevelInstance->poll();
 
   // 5. Assert that level is reset to 1
   TEST_ASSERT_EQUAL(1, resistanceLevelInstance->level());
@@ -270,8 +269,9 @@ void test_limit_switch_ignored_while_forward() {
   }
   TEST_ASSERT_EQUAL(10, resistanceLevelInstance->getPositionChangeCounter());
 
-  // 2. Trigger Limit Switch
+  // 2. Trigger Limit Switch and poll
   mockSys.setPinState(PINS.limit, true);
+  resistanceLevelInstance->poll();
 
   // 4. Assert NO reset
   TEST_ASSERT_EQUAL_MESSAGE(
@@ -630,6 +630,7 @@ void test_resistance_noisy_transition_baseline() {
   time += 30;
   mockSys.setMillis(time);
   mockSys.setPinState(PINS.position, targetState);
+  resistanceLevelInstance->poll();
 
   // 2. Bounce (Revert to old state) - 2ms later
   // Delta = 2ms. Logic: 2ms < 8ms (DEBOUNCE_TIME_MS). Ignored.
@@ -800,6 +801,86 @@ void test_resistance_poll_limit_switch() {
   TEST_ASSERT_EQUAL(1, res.level());
 }
 
+void test_fast_motor_movement_no_loss_poll() {
+  ResistanceLevelPins pins = {2, 1, 3, 4}; // back, limit, pos, fwd
+  mockSys.reset();
+  mockSys.setPinState(pins.limit, false);
+  mockSys.setPinState(pins.position, false);
+  mockSys.setPinState(pins.forwards, true);
+  mockSys.setPinState(pins.backwards, false);
+  ResistanceLevel res(pins, mockSys);
+  res.begin();
+
+  uint32_t now = 5000;
+  mockSys.setMillis(now);
+
+  for (int i = 0; i < 10; i++) {
+    now += 10;
+    mockSys.setMillis(now);
+    mockSys.setPinState(pins.position, true);
+    res.poll();
+
+    now += 10;
+    mockSys.setMillis(now);
+    mockSys.setPinState(pins.position, false);
+    res.poll();
+  }
+
+  TEST_ASSERT_EQUAL_MESSAGE(20, res.getPositionChangeCounter(),
+                            "Should count all edges via poll");
+}
+
+void test_direction_lost_during_poll() {
+  ResistanceLevelPins pins = {2, 1, 3, 4};
+  mockSys.reset();
+  mockSys.setPinState(pins.limit, false);
+  mockSys.setPinState(pins.position, false);
+  mockSys.setPinState(pins.forwards, true);
+  mockSys.setPinState(pins.backwards, false);
+  ResistanceLevel res(pins, mockSys);
+  res.begin();
+
+  mockSys.setMillis(1000);
+  mockSys.setPinState(pins.position, true);
+  mockSys.setPinState(pins.forwards, false);
+  mockSys.setPinState(pins.backwards, false);
+
+  res.poll();
+
+  TEST_ASSERT_EQUAL(0, res.getPositionChangeCounter());
+}
+
+void test_limit_drift_recovery_poll() {
+  ResistanceLevelPins pins = {2, 1, 3, 4};
+  mockSys.reset();
+  mockSys.setPinState(pins.limit, false);
+  mockSys.setPinState(pins.position, false);
+  mockSys.setPinState(pins.forwards, false);
+  mockSys.setPinState(pins.backwards, false);
+  ResistanceLevel res(pins, mockSys);
+  res.begin();
+
+  mockSys.setPinState(pins.limit, true);
+  res.poll();
+  TEST_ASSERT_EQUAL(0, res.getPositionChangeCounter());
+
+  mockSys.setPinState(pins.backwards, false);
+  mockSys.setPinState(pins.forwards, true);
+  res.poll();
+
+  mockSys.advanceTime(20);
+  mockSys.setPinState(pins.position, true);
+  res.poll();
+  TEST_ASSERT_EQUAL(1, res.getPositionChangeCounter());
+
+  mockSys.setPinState(pins.forwards, false);
+  mockSys.advanceTime(20);
+  mockSys.setPinState(pins.position, false);
+  res.poll();
+
+  TEST_ASSERT_EQUAL(0, res.getPositionChangeCounter());
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_resistance_initialization);
@@ -822,6 +903,9 @@ int main() {
   RUN_TEST(test_resistance_counter_overflow);
   RUN_TEST(test_resistance_noisy_transition_baseline);
   RUN_TEST(test_resistance_poll_limit_switch);
+  RUN_TEST(test_fast_motor_movement_no_loss_poll);
+  RUN_TEST(test_direction_lost_during_poll);
+  RUN_TEST(test_limit_drift_recovery_poll);
 
   return UNITY_END();
 }

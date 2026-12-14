@@ -7,7 +7,6 @@
 namespace {
 
 constexpr float MIN_CADENCE_THRESHOLD = 10.0F;
-constexpr int MIN_VALID_CADENCE = 10;
 constexpr int MIN_TABLE_CADENCE = 20;
 constexpr int MAX_TABLE_CADENCE = 100;
 constexpr int MAX_TABLE_INDEX = MAX_TABLE_CADENCE - MIN_TABLE_CADENCE;
@@ -101,7 +100,7 @@ constexpr std::array<std::array<uint16_t, 16>, 81> powerFromCadenceByLevel = {
       503},
      {80, 105, 136, 165, 193, 223, 252, 281, 309, 338, 366, 396, 424, 454, 481,
       514},
-     {81, 107, 139, 169, 198, 228, 258, 287, 315, 245, 374, 405, 433, 463, 492,
+     {81, 107, 139, 169, 198, 228, 258, 287, 315, 345, 374, 405, 433, 463, 492,
       525},
      {83, 109, 142, 173, 202, 233, 263, 293, 322, 352, 382, 413, 442, 473, 502,
       536},
@@ -155,12 +154,11 @@ auto Power::calculate(const PowerCalculationInput input) -> uint16_t {
     return 0;
   }
 
-  // Ensure resistance level is within bounds (1-16) to prevent crashes
-  // Use local clamped copy for array access (0-15)
+  // Clamp resistance level to valid table bounds (1-16 -> index 0-15)
   const int safeLevelIndex =
-      (input.resistanceLevel > 0 && input.resistanceLevel <= 16)
-          ? (input.resistanceLevel - 1)
-          : 0;
+      (input.resistanceLevel == 0)
+          ? 0
+          : ((input.resistanceLevel > 16) ? 15 : (input.resistanceLevel - 1));
 
   // Get the integer and fractional parts of the cadence
   float int_part;

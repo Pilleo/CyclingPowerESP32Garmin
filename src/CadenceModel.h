@@ -47,10 +47,14 @@ struct CadenceEvaluation {
       : nextState(nextStateValue), reading(readingValue) {}
 };
 
+// Minimum accepted revolution interval (~181.8 RPM ceiling, also acts as debounce).
 constexpr uint32_t CADENCE_MIN_REVOLUTION_INTERVAL_MS = 330;
+// Idle duration without pulses before cadence decays to 0 and phase becomes Stopped.
 constexpr uint32_t CADENCE_STOP_TIMEOUT_MS = 5000;
+// Idle duration without pulses (15 min) before entering deep sleep.
 constexpr uint32_t CADENCE_SLEEP_TIMEOUT_MS = 15U * 60U * 1000U;
 
+// Converts millisecond intervals into BLE GATT 1/1024 s crank timestamp ticks.
 constexpr uint16_t cadenceTicksFromMilliseconds(const uint32_t milliseconds) {
   return static_cast<uint16_t>((static_cast<uint64_t>(milliseconds) * 1024U) /
                                1000U);

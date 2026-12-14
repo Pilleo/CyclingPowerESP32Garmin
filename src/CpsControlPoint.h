@@ -1,6 +1,7 @@
 #ifndef CPS_CONTROL_POINT_H
 #define CPS_CONTROL_POINT_H
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -11,8 +12,10 @@ struct CpsControlPointResponse {
 class CpsControlPoint {
 public:
   auto write(const uint8_t *request, const size_t length,
-             const uint32_t baseWheelRevolutions) -> CpsControlPointResponse {
+             const uint32_t baseWheelRevolutions,
+             const uint8_t responseCode = 0x20) -> CpsControlPointResponse {
     CpsControlPointResponse response{};
+    response.bytes[0] = responseCode;
     if (request == nullptr || length == 0) {
       return response;
     }
@@ -30,26 +33,17 @@ public:
                                (static_cast<uint32_t>(request[2]) << 8U) |
                                (static_cast<uint32_t>(request[3]) << 16U) |
                                (static_cast<uint32_t>(request[4]) << 24U);
-    _offset = static_cast<int64_t>(requested) -
-              static_cast<int64_t>(baseWheelRevolutions);
+    _offset.store(requested - baseWheelRevolutions, std::memory_order_relaxed);
     response.bytes[2] = 0x01;
     return response;
   }
 
   auto apply(const uint32_t baseWheelRevolutions) const -> uint32_t {
-    const int64_t adjusted =
-        static_cast<int64_t>(baseWheelRevolutions) + _offset;
-    if (adjusted <= 0) {
-      return 0;
-    }
-    if (adjusted >= static_cast<int64_t>(UINT32_MAX)) {
-      return UINT32_MAX;
-    }
-    return static_cast<uint32_t>(adjusted);
+    return baseWheelRevolutions + _offset.load(std::memory_order_relaxed);
   }
 
 private:
-  int64_t _offset = 0;
+  std::atomic<uint32_t> _offset{0};
 };
 
 #endif // CPS_CONTROL_POINT_H
